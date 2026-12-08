@@ -18,6 +18,7 @@ import {
   FuncionarioResponse,
   TermoLgpdResponse,
 } from '@/api/types';
+import { Paginacao, usePaginacao } from '@/components/Paginacao';
 import { SearchInput } from '@/components/SearchInput';
 import { AddButton, ui } from '@/components/ui';
 import { color, estilos } from '@/constants/theme';
@@ -289,6 +290,7 @@ function CadastroCard({
   onEditar: (item: CargoResponse | DepartamentoResponse) => void;
   onRemover: (id: number) => void;
 }) {
+  const paginacao = usePaginacao(itens, 8);
   return (
     <View style={styles.card}>
       <View style={styles.header}>
@@ -299,7 +301,7 @@ function CadastroCard({
         <AddButton label="Adicionar" onPress={onAdicionar} />
       </View>
       <View style={styles.list}>
-        {itens.map((item) => (
+        {paginacao.visiveis.map((item) => (
           <View key={item.id} style={styles.item}>
             <View style={styles.itemText}>
               <Text style={styles.itemTitle}>{item.nome}</Text>
@@ -320,6 +322,13 @@ function CadastroCard({
           </View>
         ))}
       </View>
+      <Paginacao
+        pagina={paginacao.pagina}
+        total={paginacao.total}
+        totalItens={paginacao.totalItens}
+        porPagina={paginacao.porPagina}
+        onChange={paginacao.setPagina}
+      />
     </View>
   );
 }

@@ -14,6 +14,7 @@ import { api } from '@/api/client';
 import { baixarArquivo } from '@/api/download';
 import { ApiError, AtestadoResponse, StatusDocumento } from '@/api/types';
 import { CalendarDateInput } from '@/components/CalendarDateInput';
+import { Paginacao, usePaginacao } from '@/components/Paginacao';
 import { AddButton, Badge, ui } from '@/components/ui';
 import { color, estilos } from '@/constants/theme';
 
@@ -38,6 +39,7 @@ export function AtestadosSection({
   onReprovar: (id: number, motivo: string) => void;
   onRemover: (id: number) => void;
 }) {
+  const paginacao = usePaginacao(atestados, 6);
   const [aberto, setAberto] = useState(false);
   const [inicio, setInicio] = useState('');
   const [fim, setFim] = useState('');
@@ -126,7 +128,7 @@ export function AtestadosSection({
 
       {atestados.length ? (
         <View style={ui.list}>
-          {atestados.map((atestado) => (
+          {paginacao.visiveis.map((atestado) => (
             <View key={atestado.id} style={ui.rowStack}>
               <View style={styles.itemTop}>
                 <View style={ui.rowText}>
@@ -180,6 +182,13 @@ export function AtestadosSection({
               </View>
             </View>
           ))}
+          <Paginacao
+            pagina={paginacao.pagina}
+            total={paginacao.total}
+            totalItens={paginacao.totalItens}
+            porPagina={paginacao.porPagina}
+            onChange={paginacao.setPagina}
+          />
         </View>
       ) : (
         <Text style={styles.empty}>

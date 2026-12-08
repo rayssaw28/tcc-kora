@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Platform,
   Pressable,
@@ -14,6 +14,8 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Crosshair,
+  Maximize2,
+  Rows3,
   Minus,
   Plus,
   X,
@@ -30,13 +32,14 @@ type Pessoa = OrganogramaNode & {
   totalEquipe: number;
 };
 
-const ZOOM_MIN = 0.5;
+const ZOOM_MIN = 0.15;
 const ZOOM_MAX = 1.4;
-const PROFUNDIDADE_INICIAL = 2;
+const PROFUNDIDADE_INICIAL = 1;
 
 export function OrganogramaSection({ organograma }: { organograma: OrganogramaNode[] }) {
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const largo = width >= 1024;
+  const web = Platform.OS === 'web';
 
   const pessoas = useMemo(() => indexar(organograma), [organograma]);
   const [abertos, setAbertos] = useState<Set<number>>(() => abertosAte(organograma, PROFUNDIDADE_INICIAL));
@@ -44,13 +47,20 @@ export function OrganogramaSection({ organograma }: { organograma: OrganogramaNo
   const [focoId, setFocoId] = useState<number | null>(null);
   const [zoom, setZoom] = useState(largo ? 1 : 0.8);
   const [pesquisa, setPesquisa] = useState('');
+  const [compacto, setCompacto] = useState(false);
+  const alturaCanvas = Math.max(520, Math.round(height - (largo ? 230 : 300)));
 
   const refs = useRef(new Map<number, View | null>());
-  const canvas = useRef<ScrollView>(null);
-  const [tamanho, setTamanho] = useState({ w: 0, h: 0 });
+  const nos = useRef(new Map<number, View | null>());
+  const viewportRef = useRef<View>(null);
+  const conteudoRef = useRef<View>(null);
+  const vista = useRef({ x: 0, y: 0, k: largo ? 1 : 0.8 });
+  const medidas = useRef({ vw: 0, vh: 0, cw: 0, ch: 0, ajustado: false });
+  const ancora = useRef<{ id: number; left: number; top: number; abrindo: boolean } | null>(null);
 
   useEffect(() => {
     setAbertos(abertosAte(organograma, PROFUNDIDADE_INICIAL));
+    medidas.current.ajustado = false;
   }, [organograma]);
 
   const raizes = useMemo(() => {
@@ -70,23 +80,106 @@ export function OrganogramaSection({ organograma }: { organograma: OrganogramaNo
         .slice(0, 6)
     : [];
 
-  const rolarAte = useCallback((id: number) => {
-    if (Platform.OS !== 'web') return;
-
-    setTimeout(() => {
-      const no = refs.current.get(id) as unknown as HTMLElement | null;
-      no?.scrollIntoView?.({ behavior: 'smooth', block: 'center', inline: 'center' });
-    }, 60);
+  const aplicar = useCallback((animar = false) => {
+    const el = conteudoRef.current as unknown as HTMLElement | null;
+    if (!el?.style) return;
+    const { x, y, k } = vista.current;
+    el.style.transition = animar ? 'transform 260ms cubic-bezier(.2,.7,.2,1)' : 'none';
+    el.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${k})`;
   }, []);
 
-  function alternar(id: number) {
+  const visaoInicial = useCallback((animar = false) => {
+    const m = medidas.current;
+    if (!m.cw || !m.vw) return;
+    vista.current = { k: 1, x: (m.vw - m.cw) / 2, y: 0 };
+    setZoom(1);
+    aplicar(animar);
+  }, [aplicar]);
+
+  const ajustarATela = useCallback((animar = true) => {
+    const m = medidas.current;
+    if (!m.cw || !m.vw) return;
+    const k = Math.min(Math.max(Math.min((m.vw - 48) / m.cw, (m.vh - 48) / m.ch, 1), ZOOM_MIN), ZOOM_MAX);
+    vista.current = {
+      k,
+      x: (m.vw - m.cw * k) / 2,
+      y: Math.max(24, (m.vh - m.ch * k) / 2),
+    };
+    setZoom(+k.toFixed(2));
+    aplicar(animar);
+  }, [aplicar]);
+
+  const zoomEm = useCallback((fator: number, cx?: number, cy?: number, animar = false) => {
+    const v = vista.current;
+    const m = medidas.current;
+    const px = cx ?? m.vw / 2;
+    const py = cy ?? m.vh / 2;
+    const k = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, v.k * fator));
+    const r = k / v.k;
+    vista.current = { k, x: px - (px - v.x) * r, y: py - (py - v.y) * r };
+    setZoom(+k.toFixed(2));
+    aplicar(animar);
+  }, [aplicar]);
+
+  const centralizarNo = useCallback((id: number) => {
+    if (!web) return;
+    setTimeout(() => {
+      const no = refs.current.get(id) as unknown as HTMLElement | null;
+      const vp = viewportRef.current as unknown as HTMLElement | null;
+      if (!no?.getBoundingClientRect || !vp) return;
+      const a = no.getBoundingClientRect();
+      const b = vp.getBoundingClientRect();
+      vista.current.x += b.left + b.width / 2 - (a.left + a.width / 2);
+      vista.current.y += b.top + b.height / 2 - (a.top + a.height / 2);
+      aplicar(true);
+    }, 80);
+  }, [aplicar, web]);
+
+  const alternar = useCallback((id: number) => {
+    const el = refs.current.get(id) as unknown as HTMLElement | null;
+    if (el?.getBoundingClientRect) {
+      const r = el.getBoundingClientRect();
+      ancora.current = { id, left: r.left, top: r.top, abrindo: false };
+    }
     setAbertos((atual) => {
+      if (ancora.current) ancora.current.abrindo = !atual.has(id);
       const proximo = new Set(atual);
       if (proximo.has(id)) proximo.delete(id);
       else proximo.add(id);
       return proximo;
     });
-  }
+  }, []);
+
+  // Mantém o cartão clicado parado na tela quando a árvore cresce ou encolhe.
+  useLayoutEffect(() => {
+    const a = ancora.current;
+    if (!a) return;
+    ancora.current = null;
+    const el = refs.current.get(a.id) as unknown as HTMLElement | null;
+    if (!el?.getBoundingClientRect) return;
+    const r = el.getBoundingClientRect();
+    vista.current.x -= r.left - a.left;
+    vista.current.y -= r.top - a.top;
+    aplicar();
+
+    if (!a.abrindo) return;
+    // Ao abrir uma equipe, enquadra o cartão e seus subordinados na tela.
+    const ramo = nos.current.get(a.id) as unknown as HTMLElement | null;
+    const raiz = conteudoRef.current as unknown as HTMLElement | null;
+    const m = medidas.current;
+    if (!ramo?.getBoundingClientRect || !raiz?.getBoundingClientRect || !m.vw) return;
+    const k0 = vista.current.k;
+    const rb = ramo.getBoundingClientRect();
+    const cb = raiz.getBoundingClientRect();
+    const left = (rb.left - cb.left) / k0;
+    const top = (rb.top - cb.top) / k0;
+    const w = rb.width / k0;
+    const h = rb.height / k0;
+    const k = Math.min(1, Math.max(ZOOM_MIN, Math.min((m.vw - 64) / w, (m.vh - 64) / h)));
+    vista.current = { k, x: m.vw / 2 - (left + w / 2) * k, y: 32 - top * k };
+    setZoom(+k.toFixed(2));
+    aplicar(true);
+  }, [abertos, aplicar]);
 
   function irPara(id: number) {
     const caminho = caminhoAte(id, pessoas);
@@ -94,7 +187,7 @@ export function OrganogramaSection({ organograma }: { organograma: OrganogramaNo
     if (focoId !== null && !caminho.includes(focoId)) setFocoId(null);
     setSelecionadoId(id);
     setPesquisa('');
-    rolarAte(id);
+    centralizarNo(id);
   }
 
   function focar(id: number | null) {
@@ -103,47 +196,115 @@ export function OrganogramaSection({ organograma }: { organograma: OrganogramaNo
       setAbertos((atual) => new Set([...atual, id]));
       setSelecionadoId(id);
     }
-    setTimeout(() => centralizarHorizontal(), 60);
+    setTimeout(() => ajustarATela(), 120);
   }
 
-  function centralizarHorizontal() {
-    const node = (canvas.current as unknown as { getScrollableNode?: () => HTMLElement })?.getScrollableNode?.();
-    if (node) node.scrollTo({ left: (node.scrollWidth - node.clientWidth) / 2, top: 0, behavior: 'smooth' });
+  function abrirTudo() {
+    setAbertos(new Set(pessoas.keys()));
+    setTimeout(() => ajustarATela(), 150);
   }
 
-  const arraste = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
-  const eventosArraste = Platform.OS === 'web'
-    ? {
-        onMouseDown: (e: { clientX: number; clientY: number; target: EventTarget }) => {
-          const alvo = e.target as HTMLElement;
-          if (alvo.closest?.('[role="button"]')) return;
-          const node = (canvas.current as unknown as { getScrollableNode?: () => HTMLElement })?.getScrollableNode?.();
-          if (!node) return;
-          arraste.current = { x: e.clientX, y: e.clientY, left: node.scrollLeft, top: node.scrollTop };
-          const mover = (ev: MouseEvent) => {
-            if (!arraste.current) return;
-            node.scrollLeft = arraste.current.left - (ev.clientX - arraste.current.x);
-            node.scrollTop = arraste.current.top - (ev.clientY - arraste.current.y);
-          };
-          const soltar = () => {
-            arraste.current = null;
-            window.removeEventListener('mousemove', mover);
-            window.removeEventListener('mouseup', soltar);
-          };
-          window.addEventListener('mousemove', mover);
-          window.addEventListener('mouseup', soltar);
-        },
-      }
-    : {};
+  function recolher() {
+    setAbertos(new Set(raizes.map((r) => r.id)));
+    setTimeout(() => visaoInicial(true), 150);
+  }
 
+  function alternarDensidade() {
+    setCompacto((c) => !c);
+    setTimeout(() => ajustarATela(), 150);
+  }
+
+  // Arraste livre em qualquer ponto da área, zoom no cursor e pinça (somente web).
   useEffect(() => {
-    const t = setTimeout(() => centralizarHorizontal(), 120);
-    return () => clearTimeout(t);
-  }, [tamanho.w]);
+    if (!web) return;
+    const vp = viewportRef.current as unknown as HTMLElement | null;
+    if (!vp) return;
+
+    const ponteiros = new Map<number, { x: number; y: number }>();
+    let arrastou = false;
+    let distancia = 0;
+    let inicio = { x: 0, y: 0 };
+
+    const aoDescer = (e: PointerEvent) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      ponteiros.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      inicio = { x: e.clientX, y: e.clientY };
+      arrastou = false;
+      if (ponteiros.size === 2) {
+        const [a, b] = [...ponteiros.values()];
+        distancia = Math.hypot(a.x - b.x, a.y - b.y);
+      }
+    };
+
+    const aoMover = (e: PointerEvent) => {
+      const anterior = ponteiros.get(e.pointerId);
+      if (!anterior) return;
+      const rect = vp.getBoundingClientRect();
+
+      if (ponteiros.size === 2) {
+        ponteiros.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        const [a, b] = [...ponteiros.values()];
+        const nova = Math.hypot(a.x - b.x, a.y - b.y);
+        if (distancia > 0) {
+          zoomEm(nova / distancia, (a.x + b.x) / 2 - rect.left, (a.y + b.y) / 2 - rect.top);
+        }
+        distancia = nova;
+        arrastou = true;
+        return;
+      }
+
+      if (!arrastou && Math.hypot(e.clientX - inicio.x, e.clientY - inicio.y) < 5) return;
+      if (!arrastou) {
+        arrastou = true;
+        vp.setPointerCapture?.(e.pointerId);
+        vp.style.cursor = 'grabbing';
+      }
+      vista.current.x += e.clientX - anterior.x;
+      vista.current.y += e.clientY - anterior.y;
+      ponteiros.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      aplicar();
+    };
+
+    const aoSubir = (e: PointerEvent) => {
+      ponteiros.delete(e.pointerId);
+      vp.style.cursor = 'grab';
+      if (ponteiros.size < 2) distancia = 0;
+    };
+
+    const aoRolar = (e: WheelEvent) => {
+      e.preventDefault();
+      const rect = vp.getBoundingClientRect();
+      const passo = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
+      zoomEm(Math.exp(-passo * (e.ctrlKey ? 0.01 : 0.0015)), e.clientX - rect.left, e.clientY - rect.top);
+    };
+
+    const aoClicar = (e: MouseEvent) => {
+      if (arrastou) {
+        e.stopPropagation();
+        e.preventDefault();
+        arrastou = false;
+      }
+    };
+
+    vp.addEventListener('pointerdown', aoDescer);
+    vp.addEventListener('pointermove', aoMover);
+    vp.addEventListener('pointerup', aoSubir);
+    vp.addEventListener('pointercancel', aoSubir);
+    vp.addEventListener('wheel', aoRolar, { passive: false });
+    vp.addEventListener('click', aoClicar, true);
+    return () => {
+      vp.removeEventListener('pointerdown', aoDescer);
+      vp.removeEventListener('pointermove', aoMover);
+      vp.removeEventListener('pointerup', aoSubir);
+      vp.removeEventListener('pointercancel', aoSubir);
+      vp.removeEventListener('wheel', aoRolar);
+      vp.removeEventListener('click', aoClicar, true);
+    };
+  }, [web, aplicar, zoomEm]);
 
   const caminhoFoco = focoId !== null ? caminhoAte(focoId, pessoas) : [];
 
-  const arvore = (
+  const arvore = useMemo(() => (
     <View style={styles.floresta}>
       {raizes.map((raiz) => (
         <No
@@ -152,13 +313,15 @@ export function OrganogramaSection({ organograma }: { organograma: OrganogramaNo
           abertos={abertos}
           selecionadoId={selecionadoId}
           pessoas={pessoas}
+          compacto={compacto}
           refs={refs.current}
+          nos={nos.current}
           onAlternar={alternar}
           onSelecionar={setSelecionadoId}
         />
       ))}
     </View>
-  );
+  ), [raizes, abertos, selecionadoId, pessoas, compacto, alternar]);
 
   return (
     <View style={[ui.section, styles.secao]}>
@@ -196,37 +359,41 @@ export function OrganogramaSection({ organograma }: { organograma: OrganogramaNo
         </View>
 
         <View style={styles.botoes}>
+          <BotaoFerramenta rotulo="Abrir tudo" Icone={ChevronsUpDown} onPress={abrirTudo} />
           <BotaoFerramenta
-            rotulo="Abrir tudo"
-            Icone={ChevronsUpDown}
-            onPress={() => setAbertos(new Set(pessoas.keys()))}
+            rotulo={compacto ? 'Cartões completos' : 'Visão compacta'}
+            Icone={Rows3}
+            onPress={alternarDensidade}
           />
-          <BotaoFerramenta
-            rotulo="Recolher"
-            Icone={ChevronsDownUp}
-            onPress={() => setAbertos(new Set(raizes.map((r) => r.id)))}
-          />
-          <View style={styles.zoom}>
-            <Pressable
-              onPress={() => setZoom((z) => Math.max(ZOOM_MIN, +(z - 0.1).toFixed(2)))}
-              style={styles.zoomBotao}
-              accessibilityRole="button"
-              accessibilityLabel="Diminuir zoom"
-            >
-              <Minus color={color.inkSoft} size={16} strokeWidth={2.2} />
-            </Pressable>
-            <Pressable onPress={() => setZoom(1)} accessibilityRole="button" accessibilityLabel="Zoom padrão">
-              <Text style={styles.zoomValor}>{Math.round(zoom * 100)}%</Text>
-            </Pressable>
-            <Pressable
-              onPress={() => setZoom((z) => Math.min(ZOOM_MAX, +(z + 0.1).toFixed(2)))}
-              style={styles.zoomBotao}
-              accessibilityRole="button"
-              accessibilityLabel="Aumentar zoom"
-            >
-              <Plus color={color.inkSoft} size={16} strokeWidth={2.2} />
-            </Pressable>
-          </View>
+          <BotaoFerramenta rotulo="Ajustar à tela" Icone={Maximize2} onPress={() => ajustarATela()} />
+          <BotaoFerramenta rotulo="Recolher" Icone={ChevronsDownUp} onPress={recolher} />
+          {web ? (
+            <View style={styles.zoom}>
+              <Pressable
+                onPress={() => zoomEm(1 / 1.2, undefined, undefined, true)}
+                style={styles.zoomBotao}
+                accessibilityRole="button"
+                accessibilityLabel="Diminuir zoom"
+              >
+                <Minus color={color.inkSoft} size={16} strokeWidth={2.2} />
+              </Pressable>
+              <Pressable
+                onPress={() => zoomEm(1 / vista.current.k, undefined, undefined, true)}
+                accessibilityRole="button"
+                accessibilityLabel="Zoom padrão"
+              >
+                <Text style={styles.zoomValor}>{Math.round(zoom * 100)}%</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => zoomEm(1.2, undefined, undefined, true)}
+                style={styles.zoomBotao}
+                accessibilityRole="button"
+                accessibilityLabel="Aumentar zoom"
+              >
+                <Plus color={color.inkSoft} size={16} strokeWidth={2.2} />
+              </Pressable>
+            </View>
+          ) : null}
         </View>
       </View>
 
@@ -254,53 +421,62 @@ export function OrganogramaSection({ organograma }: { organograma: OrganogramaNo
         </View>
       ) : null}
 
-      <View style={[styles.area, largo && styles.areaLarga]}>
-        <View style={[styles.canvasMoldura, largo && styles.canvasMolduraLarga]}>
-          <ScrollView
-            ref={canvas}
-            horizontal={false}
-            style={styles.canvas}
-            contentContainerStyle={styles.canvasConteudo}
-          >
-            <ScrollView horizontal contentContainerStyle={styles.canvasConteudoH} nestedScrollEnabled>
+      <View style={styles.area}>
+        <View style={styles.canvasMoldura}>
+          {web ? (
+            <View
+              ref={viewportRef}
+              onLayout={(e: LayoutChangeEvent) => {
+                const { width: w, height: h } = e.nativeEvent.layout;
+                medidas.current.vw = w;
+                medidas.current.vh = h;
+                if (!medidas.current.ajustado && medidas.current.cw) {
+                  medidas.current.ajustado = true;
+                  visaoInicial(false);
+                }
+              }}
+              style={[styles.canvas, styles.viewport, { height: alturaCanvas }, { cursor: 'grab', touchAction: 'none' } as object]}
+            >
               <View
-                {...(eventosArraste as object)}
-                style={[
-                  styles.palco,
-                  { width: tamanho.w * zoom, height: tamanho.h * zoom },
-                  Platform.OS === 'web' ? ({ cursor: 'grab' } as object) : null,
-                ]}
+                ref={conteudoRef}
+                onLayout={(e: LayoutChangeEvent) => {
+                  const { width: w, height: h } = e.nativeEvent.layout;
+                  medidas.current.cw = w;
+                  medidas.current.ch = h;
+                  if (!medidas.current.ajustado && medidas.current.vw) {
+                    medidas.current.ajustado = true;
+                    visaoInicial(false);
+                  }
+                }}
+                style={[styles.conteudoPan, { transformOrigin: '0 0' } as object]}
               >
-                <View
-                  onLayout={(e: LayoutChangeEvent) => {
-                    const { width: w, height: h } = e.nativeEvent.layout;
-                    if (Math.abs(w - tamanho.w) > 1 || Math.abs(h - tamanho.h) > 1) setTamanho({ w, h });
-                  }}
-                  style={[
-                    styles.escala,
-                    { transform: [{ scale: zoom }] },
-                    Platform.OS === 'web' ? ({ transformOrigin: 'top left' } as object) : null,
-                  ]}
-                >
-                  {arvore}
-                </View>
+                {arvore}
               </View>
+            </View>
+          ) : (
+            <ScrollView style={[styles.canvas, { height: alturaCanvas }]}>
+              <ScrollView horizontal nestedScrollEnabled>
+                <View style={styles.conteudoNativo}>{arvore}</View>
+              </ScrollView>
             </ScrollView>
-          </ScrollView>
-          {Platform.OS === 'web' ? (
-            <Text style={styles.dica}>Arraste para navegar. Clique numa pessoa para ver detalhes.</Text>
+          )}
+
+          <Detalhe
+            pessoa={selecionado}
+            pessoas={pessoas}
+            largo={largo}
+            flutuante={largo}
+            focado={focoId === selecionadoId}
+            onFechar={() => setSelecionadoId(null)}
+            onIrPara={irPara}
+            onFocar={focar}
+          />
+          {web ? (
+            <Text style={styles.dica}>
+              {pessoas.size} pessoas. Arraste em qualquer ponto, role para dar zoom e clique numa pessoa para ver detalhes.
+            </Text>
           ) : null}
         </View>
-
-        <Detalhe
-          pessoa={selecionado}
-          pessoas={pessoas}
-          largo={largo}
-          focado={focoId === selecionadoId}
-          onFechar={() => setSelecionadoId(null)}
-          onIrPara={irPara}
-          onFocar={focar}
-        />
       </View>
     </View>
   );
@@ -311,7 +487,9 @@ function No({
   abertos,
   selecionadoId,
   pessoas,
+  compacto,
   refs,
+  nos,
   onAlternar,
   onSelecionar,
 }: {
@@ -319,7 +497,9 @@ function No({
   abertos: Set<number>;
   selecionadoId: number | null;
   pessoas: Map<number, Pessoa>;
+  compacto: boolean;
   refs: Map<number, View | null>;
+  nos: Map<number, View | null>;
   onAlternar: (id: number) => void;
   onSelecionar: (id: number) => void;
 }) {
@@ -329,7 +509,7 @@ function No({
   const total = pessoas.get(pessoa.id)?.totalEquipe ?? 0;
 
   return (
-    <View style={styles.no}>
+    <View style={styles.no} ref={(r) => { nos.set(pessoa.id, r); }}>
       <Pressable
         ref={(r) => { refs.set(pessoa.id, r as unknown as View | null); }}
         onPress={() => onSelecionar(pessoa.id)}
@@ -338,15 +518,18 @@ function No({
         accessibilityState={{ selected: ativo }}
         style={(estado) => [
           styles.card,
+          compacto && styles.cardCompacto,
           (estado as { hovered?: boolean }).hovered && !ativo && styles.cardHover,
           ativo && styles.cardAtivo,
         ]}
       >
-        <Avatar nome={pessoa.nome} destaque={ativo} />
-        <View style={styles.cardTexto}>
-          <Text style={styles.cardNome} numberOfLines={1}>{pessoa.nome}</Text>
+        <Avatar nome={pessoa.nome} destaque={ativo} pequeno={compacto} />
+        <View style={[styles.cardTexto, compacto && styles.cardTextoCompacto]}>
+          <Text style={styles.cardNome} numberOfLines={compacto ? 2 : 1}>{pessoa.nome}</Text>
           <Text style={styles.cardCargo} numberOfLines={1}>{pessoa.cargoNome ?? 'Cargo não informado'}</Text>
-          <Text style={styles.cardDepto} numberOfLines={1}>{pessoa.departamentoNome ?? 'Sem departamento'}</Text>
+          {compacto ? null : (
+            <Text style={styles.cardDepto} numberOfLines={1}>{pessoa.departamentoNome ?? 'Sem departamento'}</Text>
+          )}
         </View>
       </Pressable>
 
@@ -379,7 +562,7 @@ function No({
           <View style={styles.linhaV} />
           <View style={styles.filhos}>
             {filhos.map((filho, i) => (
-              <View key={filho.id} style={styles.ramo}>
+              <View key={filho.id} style={[styles.ramo, compacto && styles.ramoCompacto]}>
                 <View style={styles.conector}>
                   <View style={[styles.conectorMetade, styles.conectorEsquerda, i > 0 && styles.conectorTopo]} />
                   <View style={[styles.conectorMetade, i < filhos.length - 1 && styles.conectorTopo]} />
@@ -389,7 +572,9 @@ function No({
                   abertos={abertos}
                   selecionadoId={selecionadoId}
                   pessoas={pessoas}
+                  compacto={compacto}
                   refs={refs}
+                  nos={nos}
                   onAlternar={onAlternar}
                   onSelecionar={onSelecionar}
                 />
@@ -406,6 +591,7 @@ function Detalhe({
   pessoa,
   pessoas,
   largo,
+  flutuante,
   focado,
   onFechar,
   onIrPara,
@@ -414,27 +600,18 @@ function Detalhe({
   pessoa: Pessoa | null;
   pessoas: Map<number, Pessoa>;
   largo: boolean;
+  flutuante: boolean;
   focado: boolean;
   onFechar: () => void;
   onIrPara: (id: number) => void;
   onFocar: (id: number) => void;
 }) {
-  if (!pessoa) {
-    if (!largo) return null;
-    return (
-      <View style={[styles.detalhe, styles.detalheVazio]}>
-        <Text style={ui.title}>Estrutura da empresa</Text>
-        <Text style={ui.subtitle}>
-          {pessoas.size} {pessoas.size === 1 ? 'pessoa' : 'pessoas'}. Clique em alguém para ver a quem
-          responde e quem faz parte da equipe.
-        </Text>
-      </View>
-    );
-  }
+  if (!pessoa) return null;
 
   const gestor = pessoa.gestorId !== null ? pessoas.get(pessoa.gestorId) : undefined;
+  const Conteudo = flutuante ? ScrollView : View;
   return (
-    <View style={[styles.detalhe, !largo && styles.detalheCompacto]}>
+    <Conteudo style={[styles.detalhe, flutuante ? styles.detalheFlutuante : styles.detalheCompacto]}>
       <View style={styles.detalheTopo}>
         <Avatar nome={pessoa.nome} grande />
         <View style={ui.rowText}>
@@ -480,7 +657,7 @@ function Detalhe({
           <Text style={ui.btnTextSm}>Mostrar só esta equipe</Text>
         </Pressable>
       ) : null}
-    </View>
+    </Conteudo>
   );
 }
 
@@ -661,20 +838,16 @@ const styles = estilos(() => ({
   trilhaAtual: { color: color.ink, ...type.small, fontWeight: '600' },
 
   area: { gap: 16 },
-  areaLarga: { flexDirection: 'row', alignItems: 'stretch' },
-  canvasMoldura: { gap: 6 },
-  canvasMolduraLarga: { flex: 1, minWidth: 0 },
+  canvasMoldura: { gap: 6, position: 'relative' },
   canvas: {
-    height: 560,
     backgroundColor: color.canvas,
     borderRadius: radius.lg,
     borderWidth: 1,
     borderColor: color.line,
   },
-  canvasConteudo: { flexGrow: 1 },
-  canvasConteudoH: { flexGrow: 1, justifyContent: 'center' },
-  palco: { overflow: 'hidden' },
-  escala: { position: 'absolute', top: 0, left: 0, padding: 32 },
+  viewport: { overflow: 'hidden', position: 'relative' },
+  conteudoPan: { position: 'absolute', top: 0, left: 0, padding: 32 },
+  conteudoNativo: { padding: 32 },
   dica: { color: color.muted, ...type.caption },
 
   floresta: { flexDirection: 'row', alignItems: 'flex-start', gap: 48 },
@@ -690,6 +863,8 @@ const styles = estilos(() => ({
     borderColor: color.line,
     backgroundColor: color.surface,
   },
+  cardCompacto: { width: 150, padding: 8, gap: 8, borderRadius: radius.md },
+  cardTextoCompacto: { gap: 0 },
   cardHover: { borderColor: color.lineStrong },
   cardAtivo: { borderColor: color.brand, borderWidth: 2, padding: 9 },
   cardTexto: { flex: 1, minWidth: 0 },
@@ -715,6 +890,7 @@ const styles = estilos(() => ({
   alternarTextoAberto: { color: color.brandStrong },
   filhos: { flexDirection: 'row', alignItems: 'flex-start' },
   ramo: { alignItems: 'center', paddingHorizontal: 10 },
+  ramoCompacto: { paddingHorizontal: 5 },
   conector: { flexDirection: 'row', alignSelf: 'stretch', height: ALTURA_LIGACAO, marginHorizontal: -10 },
   conectorMetade: { flex: 1, borderColor: color.lineStrong },
   conectorEsquerda: { borderRightWidth: 1 },
@@ -745,7 +921,17 @@ const styles = estilos(() => ({
     backgroundColor: color.surface,
   },
   detalheCompacto: { width: '100%' },
-  detalheVazio: { justifyContent: 'flex-start', gap: 6 },
+  detalheFlutuante: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    maxHeight: '85%',
+    zIndex: 4,
+    shadowColor: '#17211C',
+    shadowOpacity: 0.14,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 8 },
+  },
   detalheTopo: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   detalheNome: { color: color.ink, ...type.lead, fontWeight: '600' },
   detalheBloco: { gap: 2 },

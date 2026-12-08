@@ -84,6 +84,7 @@ import {
   FormacaoAcademicaSection,
 } from '@/components/PessoalComplementarSections';
 import { OrganogramaSection } from '@/components/OrganogramaSection';
+import { Paginacao, usePaginacao } from '@/components/Paginacao';
 import { DocumentosSection } from '@/components/DocumentosSection';
 import { AtestadosSection } from '@/components/AtestadosSection';
 import { AvaliacoesInicioSection } from '@/components/AvaliacoesInicioSection';
@@ -1176,6 +1177,7 @@ export default function HomeScreen() {
         styles.conteudo,
         barraTopo && styles.conteudoWeb,
         barraTopo && aba === 'arquivos' && styles.conteudoEstreito,
+        aba === 'org' && styles.conteudoOrganograma,
       ]}
       refreshControl={<RefreshControl refreshing={carregando} onRefresh={carregar} tintColor={color.brand} />}
     >
@@ -2068,6 +2070,7 @@ function Mural({
   atalhos?: AtalhoMural[];
 }) {
   const { width } = useWindowDimensions();
+  const paginacao = usePaginacao(notificacoes, 8);
 
   const mostrarAcao = width >= 720;
   return (
@@ -2102,7 +2105,7 @@ function Mural({
       ) : null}
       {notificacoes.length ? (
         <View>
-          {notificacoes.map((notificacao, indice) => (
+          {paginacao.visiveis.map((notificacao, indice) => (
             <Pressable
               key={notificacao.id}
               style={(estado) => [
@@ -2126,6 +2129,13 @@ function Mural({
               <ChevronRight color={color.placeholder} size={18} strokeWidth={2} />
             </Pressable>
           ))}
+          <Paginacao
+            pagina={paginacao.pagina}
+            total={paginacao.total}
+            totalItens={paginacao.totalItens}
+            porPagina={paginacao.porPagina}
+            onChange={paginacao.setPagina}
+          />
         </View>
       ) : (
         <Empty text="Tudo em dia. Novos documentos, holerites e avisos aparecem aqui." />
@@ -2893,6 +2903,12 @@ const styles = estilos(() => ({
   },
   conteudoEstreito: {
     maxWidth: 960,
+  },
+  conteudoOrganograma: {
+    maxWidth: undefined,
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 24,
   },
   conteudoWeb: {
     maxWidth: LARGURA_CONTEUDO,

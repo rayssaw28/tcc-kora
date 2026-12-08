@@ -17,6 +17,7 @@ import {
   FuncionarioResponse,
   Perfil,
 } from '@/api/types';
+import { Paginacao, usePaginacao } from '@/components/Paginacao';
 import { SearchInput } from '@/components/SearchInput';
 import { ui } from '@/components/ui';
 import { color, estilos, tomDoNome, type } from '@/constants/theme';
@@ -171,6 +172,11 @@ export function ColaboradoresSection({
         return nivel || a.nome.localeCompare(b.nome, 'pt-BR');
       });
   }, [departamento, exibindoDesligados, listaAtual, mapa, pesquisa]);
+  const paginaColaboradores = usePaginacao(
+    filtrados,
+    10,
+    `${pesquisa}|${departamento}|${modoLista}`,
+  );
 
   async function cadastrar() {
     const cpf = form.cpf.replace(/\D/g, '');
@@ -278,7 +284,7 @@ export function ColaboradoresSection({
             : (filtrados.length === 1 ? 'pessoa' : 'pessoas')}
         </Text>
         <View style={styles.employeeList}>
-          {filtrados.map((funcionario) => {
+          {paginaColaboradores.visiveis.map((funcionario) => {
             const ativo = exibindoDesligados
               ? desligadoSelecionadoId === funcionario.id
               : selecionadoId === funcionario.id;
@@ -330,6 +336,13 @@ export function ColaboradoresSection({
             </Text>
           ) : null}
         </View>
+        <Paginacao
+          pagina={paginaColaboradores.pagina}
+          total={paginaColaboradores.total}
+          totalItens={paginaColaboradores.totalItens}
+          porPagina={paginaColaboradores.porPagina}
+          onChange={paginaColaboradores.setPagina}
+        />
       </View>
 
       {exibindoDesligados && desligadoSelecionado ? (
